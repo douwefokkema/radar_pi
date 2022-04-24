@@ -204,14 +204,21 @@ enum LookupSpokeEnum {
 
 static uint8_t lookupData[6][256];
 
+// Map received signal strength on values above values for trails, so that low values can be displayed
+// received strength 0x10 (16) mapped onto 0x21 (33)
+//                   0xf0 (240)            0xf0 (240)
+#define TRANSFORM(low)                   \
+ low == 0 ? 0 : (uint8_t)(low * .9241 + 18.7144);
+
+
 void NavicoReceive::InitializeLookupData() {
   if (lookupData[5][255] == 0) {
     for (int j = 0; j <= UINT8_MAX; j++) {
       uint8_t low = (j & 0x0f) << 4;
       uint8_t high = (j & 0xf0);
 
-      lookupData[LOOKUP_SPOKE_LOW_NORMAL][j] = low;
-      lookupData[LOOKUP_SPOKE_HIGH_NORMAL][j] = high;
+      lookupData[LOOKUP_SPOKE_LOW_NORMAL][j] = TRANSFORM(low);
+      lookupData[LOOKUP_SPOKE_HIGH_NORMAL][j] = TRANSFORM(high);
 
       switch (low) {
         case 0xf0:
@@ -221,12 +228,12 @@ void NavicoReceive::InitializeLookupData() {
 
         case 0xe0:
           lookupData[LOOKUP_SPOKE_LOW_BOTH][j] = 0xfe;
-          lookupData[LOOKUP_SPOKE_LOW_APPROACHING][j] = low;
+          lookupData[LOOKUP_SPOKE_LOW_APPROACHING][j] = TRANSFORM(low);
           break;
 
-        default:
-          lookupData[LOOKUP_SPOKE_LOW_BOTH][j] = low;
-          lookupData[LOOKUP_SPOKE_LOW_APPROACHING][j] = low;
+      default:
+        lookupData[LOOKUP_SPOKE_LOW_BOTH][j] = TRANSFORM(low);
+        lookupData[LOOKUP_SPOKE_LOW_APPROACHING][j] = TRANSFORM(low);
       }
 
       switch (high) {
@@ -237,12 +244,12 @@ void NavicoReceive::InitializeLookupData() {
 
         case 0xe0:
           lookupData[LOOKUP_SPOKE_HIGH_BOTH][j] = 0xfe;
-          lookupData[LOOKUP_SPOKE_HIGH_APPROACHING][j] = high;
+          lookupData[LOOKUP_SPOKE_HIGH_APPROACHING][j] = TRANSFORM(high);
           break;
 
         default:
-          lookupData[LOOKUP_SPOKE_HIGH_BOTH][j] = high;
-          lookupData[LOOKUP_SPOKE_HIGH_APPROACHING][j] = high;
+          lookupData[LOOKUP_SPOKE_HIGH_BOTH][j] = TRANSFORM(high);
+          lookupData[LOOKUP_SPOKE_HIGH_APPROACHING][j] = TRANSFORM(high);
       }
     }
   }
@@ -408,6 +415,7 @@ void NavicoReceive::ProcessFrame(const uint8_t *data, size_t len) {
       data_highres[2 * i] = lookup_low[line->data[i]];
       data_highres[2 * i + 1] = lookup_high[line->data[i]];
     }
+    
     m_ri->ProcessRadarSpoke(a, b, data_highres, len, range_meters, time_rec);
   }
 }

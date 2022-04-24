@@ -1592,7 +1592,9 @@ bool radar_pi::LoadConfig(void) {
     // Make room for BLOB_HISTORY_MAX history values
     m_settings.threshold_blue = MAX(m_settings.threshold_blue, BLOB_HISTORY_MAX + 1);
     pConf->Read(wxT("ThresholdGreen"), &m_settings.threshold_green, 100);
+    m_settings.threshold_green = MAX(m_settings.threshold_green, BLOB_HISTORY_MAX + 1);
     pConf->Read(wxT("ThresholdRed"), &m_settings.threshold_red, 200);
+    m_settings.threshold_red = MAX(m_settings.threshold_red, BLOB_HISTORY_MAX + 1);
     pConf->Read(wxT("TrailColourStart"), &s, "rgb(255,255,255)");
     m_settings.trail_start_colour = wxColour(s);
     pConf->Read(wxT("TrailColourEnd"), &s, "rgb(63,63,63)");
