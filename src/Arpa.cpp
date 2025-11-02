@@ -67,7 +67,6 @@ ArpaTarget::ArpaTarget(radar_pi* pi, Arpa* arpa, int uid) : m_kalman(KalmanFilte
   m_stationary = 0;
   m_position.dlat_dt = 0.;
   m_position.dlon_dt = 0.;
-  m_position.speed_kn = 0.;
   m_position.sd_speed_kn = 0.;
   m_position.time = wxGetUTCTimeMillis();  // millis
   m_target_doppler = ANY;
@@ -205,10 +204,9 @@ bool Arpa::FindContourFromInside(RadarInfo* ri, Polar* pol, Doppler doppler) {  
     return false;
   }
   if (!(Pix(radar, ang, rad, doppl))) {
-    LOG_ARPA(wxT("$$$ not inside blob"));
+    LOG_ARPA(wxT("$$$q not inside ang=%i, rad=%i"), ang, rad);
     return false;
   }
-  LOG_ARPA(wxT("$$$ inside blob OK"));
   while (limit >= 0 && Pix(radar, ang, rad, doppler)) {
     ang--;
     limit--;
@@ -219,7 +217,7 @@ bool Arpa::FindContourFromInside(RadarInfo* ri, Polar* pol, Doppler doppler) {  
   if (MultiPix(radar, ang, rad, doppl)) {
     return true;
   } else {
-    LOG_ARPA(wxT("$$$ not min contour length"));
+    LOG_ARPA(wxT("$$$ not contourlength"));
     return false;
   }
 }
@@ -335,6 +333,9 @@ int ArpaTarget::GetContour(RadarInfo* ri, Polar* pol) {
     m_min_angle.angle += ri->m_spokes;
     m_max_angle.angle += ri->m_spokes;  // attention, could be > m_spokes
   }
+  if (m_min_angle.angle > m_max_angle.angle)
+    wxLogMessage(wxT("$$$$$ m_min_angle.angle=%i, m_max_angle.angle=%i"), m_min_angle.angle, m_max_angle.angle);
+    
   pol->angle = (m_max_angle.angle + m_min_angle.angle) / 2;
   if (m_max_r.r >= (int)ri->m_spoke_len_max || m_min_r.r >= (int)ri->m_spoke_len_max) {
     return 10;  // return code 10 r too large
@@ -364,6 +365,7 @@ int ArpaTarget::GetContour(RadarInfo* ri, Polar* pol) {
 
 
 void ArpaTarget::RefreshTarget(double speed, int pass) {
+  
   wxCriticalSectionLocker lock(m_protect_target_data);
   ExtendedPosition previous_position = m_position;
   //Polar pol;
@@ -373,24 +375,23 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
   if (m_status == LOST) {
     m_refreshed = OUT_OF_SCOPE;
-    LOG_ARPA(wxT("OUT_OF_SCOPE lost"));
+   // LOG_ARPA(wxT("OUT_OF_SCOPE lost"));
     return;
   }
 
   if (m_refreshed == FOUND || m_refreshed == OUT_OF_SCOPE) {
-    LOG_ARPA(wxT("RefreshTarget return id=%i pos(%f,%f) status=%i, dlat= %f, dlon= %f"), m_target_id, m_position.pos.lat, m_position.pos.lon, m_status, m_position.dlat_dt, m_position.dlon_dt);
+    //LOG_ARPA(wxT("RefreshTarget return id=%i pos(%f,%f) status=%i, dlat= %f, dlon= %f"), m_target_id, m_position.pos.lat,
+    // m_position.pos.lon, m_status, m_position.dlat_dt, m_position.dlon_dt);
     return;
   }
 
   int rotation_period = 0;
   wxLongLong now = wxGetUTCTimeMillis();  // millis
   RadarInfo* best_radar;
-  LOG_ARPA(wxT("$$$e m_position %f, %f, pass = %i"), m_position.pos.lat, m_position.pos.lon, pass);
   best_radar = m_pi->FindBestRadarForTarget(
       m_position.pos);  // priliminary radar selection, choice of radar can change based on predicted position
   if (!best_radar) {
     m_refreshed = OUT_OF_SCOPE;
-    LOG_ARPA(wxT("OUT_OF_SCOPE"));
     return;
   }
   best_radar->GetRadarPosition(&m_radar_position);
@@ -398,29 +399,33 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   if (rotation_period == 0) {
     rotation_period = 2400;  // default value
   }
-  if (now < m_refresh_time + rotation_period * (m_lost_count + 1) + 400) {  // the 400 is a margin on the rotation period
+
+  if (now < m_refresh_time + rotation_period * (m_lost_count + 1) + 100) {  // $$$the 400 is a margin on the rotation period
     // the next image of the target is not yet there
     m_refreshed = OUT_OF_SCOPE;
     wxLongLong test = m_refresh_time + rotation_period * (m_lost_count + 1) + 400;
-    LOG_ARPA(wxT("OUT_OF_SCOPE, m_refresh_time= %u, now= %u, lostcount=%i, rotation= %i, test= %u"), 
-      m_refresh_time.GetLo(), now.GetLo(), m_lost_count, rotation_period, test.GetLo());
+   // LOG_ARPA(wxT("OUT_OF_SCOPE, m_refresh_time= %u, now= %u, lostcount=%i, rotation= %i, test= %u"), 
+    //  m_refresh_time.GetLo(), now.GetLo(), m_lost_count, rotation_period, test.GetLo());
     return;
   }
+  LOG_ARPA(wxT("\n\n $$$ Start with next target, id=%i, status=%i, pass=%i, last_spoke=%i"), m_target_id, m_status, pass, 
+    best_radar->m_last_received_spoke);
 
   // PREDICTION CYCLE
 
   // Elapsed time since previous target seen
-  delta_t = ((double)(rotation_period * (m_lost_count + 1))) / 1000.;  // in seconds
+  delta_t = (double)(rotation_period * (m_lost_count + 1)) / 1000.;  // in seconds
   if (m_status == 0) {  // no previous position known
     delta_t = 0.;
   }
-
+  LOG_ARPA(wxT("$$$ rotation_period= %i, m_lost_count=%i, delta_t=%f"), rotation_period, m_lost_count, delta_t);
   LOG_ARPA(wxT("%s: target begin prediction cycle m_target_id=%i, delta time=%f, m_refresh_time=%u, previous_position.time=%u, now=%u, m_state= %i"),
       best_radar->m_name, m_target_id, delta_t, m_refresh_time.GetLo(), previous_position.time.GetLo(), now.GetLo(), m_status);
+  LOG_ARPA(wxT("$$$ target position.lat=%f, position.lon=%f"), m_position.pos.lat, m_position.pos.lon);
 
   if (m_position.pos.lat > 90. || m_position.pos.lat < -90.) {
-    LOG_ARPA(wxT("$$$1 target lost id=%i"), m_target_id);
     SetStatusLost();
+    LOG_ARPA(wxT("%s: Lost, m_target_id=%i"), best_radar->m_name, m_target_id);
     m_refreshed = OUT_OF_SCOPE;
     LOG_ARPA(wxT("%s: 1 target out of scope id=%u"), best_radar->m_name, m_target_id);
     return;
@@ -432,30 +437,36 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
       (m_position.pos.lon - m_radar_position.lon) * 60. * 1852. * cos(deg2rad(m_radar_position.lat));  // in meters
   x_local.dlat_dt = m_position.dlat_dt;                                                                    // meters / sec
   x_local.dlon_dt = m_position.dlon_dt;                                                                    // meters / sec
-  LOG_ARPA(wxT("$$$0 id= %i, x_local.pos.lat= %f, x_local.pos.lon= %f, dlat= %f, dlon= %f, detla_t= %i"), m_target_id, x_local.pos.lat, x_local.pos.lon, x_local.dlat_dt, x_local.dlon_dt, delta_t);
   m_kalman.Predict(&x_local, delta_t);  // x_local is now new predicted local position of the target
-  LOG_ARPA(wxT("$$$1 x_local.pos.lat= %f, x_local.pos.lon= %f, dlat= %f"), x_local.pos.lat, x_local.pos.lon, x_local.dlat_dt);
+  //LOG_ARPA(wxT("$$$1 x_local.pos.lat= %f, x_local.pos.lon= %f, dlat= %f"), x_local.pos.lat, x_local.pos.lon, //x_local.dlat_dt);
   Polar predicted_pol;
   predicted_pol.angle = (int)(atan2(x_local.pos.lon, x_local.pos.lat) * best_radar->m_spokes / (2. * PI));
   if (predicted_pol.angle < 0) predicted_pol.angle += best_radar->m_spokes;
   predicted_pol.r = (int)(sqrt(x_local.pos.lat * x_local.pos.lat + x_local.pos.lon * x_local.pos.lon) * best_radar->m_pixels_per_meter);
-  LOG_ARPA(wxT("$$$0 predicted_pol.angle= %i, predicted_pol.r= %i"), predicted_pol.angle, predicted_pol.r);
 
   // zooming and target movement may  cause r to be out of bounds
 
   predicted_pol.angle = (int)(atan2(x_local.pos.lon, x_local.pos.lat) * best_radar->m_spokes / (2. * PI));
   if (predicted_pol.angle < 0) predicted_pol.angle += best_radar->m_spokes;
   predicted_pol.r = (int)(sqrt(x_local.pos.lat * x_local.pos.lat + x_local.pos.lon * x_local.pos.lon) * best_radar->m_pixels_per_meter);
+
+  int delta_angle = best_radar->m_last_received_spoke - predicted_pol.angle;
+  int spokes = best_radar->m_spokes;
+  if (delta_angle < -spokes / 2) delta_angle += spokes;
+  if (delta_angle > spokes / 2) delta_angle -= spokes;
+  if (delta_angle < 50) {
+    LOG_ARPA(wxT("$$$$ id=%i, angle=%i, spoke=%i, delta_angle=%i"), m_target_id, predicted_pol.angle, best_radar->m_last_received_spoke, delta_angle);
+  }
+
   // zooming and target movement may  cause r to be out of bounds
-  LOG_ARPA(wxT("$$$1 predicted_pol.angle= %i, predicted_pol.r= %i"), predicted_pol.angle, predicted_pol.r);
  
   if (predicted_pol.r >= (int)best_radar->m_spoke_len_max || predicted_pol.r <= 0) {
     m_refreshed = OUT_OF_SCOPE;
     // delete target if too far out
     LOG_ARPA(wxT("%s: R too big target deleted m_target_id=%i, angle=%i, r= %i, contour=%i, pass=%i"), best_radar->m_name, m_target_id,
              pass, predicted_pol.angle, predicted_pol.r, m_contour_length, pass);
-    LOG_ARPA(wxT("$$$1 target lost id=%i"), m_target_id);
     SetStatusLost();
+    LOG_ARPA(wxT("%s: Lost, m_target_id=%i"), best_radar->m_name, m_target_id);
     return;
   }
 
@@ -465,30 +476,23 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
            m_position.speed_kn, m_position.sd_speed_kn, m_lost_count);
 
   GeoPosition predicted_position = Polar2Pos(best_radar, predicted_pol, m_radar_position);
-  RadarInfo* ri = m_pi->FindBestRadarForTarget(predicted_position.pos);
+  RadarInfo* ri = m_pi->FindBestRadarForTarget(predicted_position);
   if (!ri) {
     LOG_ARPA(wxT(" Change of radar, target out of range"));
     m_refreshed = OUT_OF_SCOPE;   // $$$ Or lost?
     return;
   }
+  LOG_ARPA(wxT(" find best2, id=%i"), m_target_id);
+  
+  
   if (best_radar != ri) {
+    LOG_ARPA(wxT(" find best2a, id=%i"), m_target_id);
     best_radar = ri;
-    LOG_ARPA(wxT(" Change of radar, new radar %s, m_target_id= %i"), m_target_id, best_radar->m_name);
+    LOG_ARPA(wxT(" Change of radar, m_target_id= %i, new radar= %s"), m_target_id, best_radar->m_name);
     // change of radar
   }
-
-  //LOG_ARPA(wxT("$$$x m_position %f, %f"), m_position.pos.lat, m_position.pos.lon);
-
-  //m_radar_position =
-  //    best_radar->m_history[MOD_SPOKES (best_radar, predicted_pol.angle)].pos;
   
-  LOG_ARPA(wxT("$$$x m_position %f, %f"), m_position.pos.lat, m_position.pos.lon);
-
   Polar position_pol = Pos2Polar(best_radar, m_position, m_radar_position);  // this is still the original target position
-
-  LOG_ARPA(wxT("$$$01 %s: id=%i, pos_angle=%i, pos_r= %i"), best_radar->m_name, m_target_id, position_pol.angle, position_pol.r);
-  LOG_ARPA(wxT("$$$ m_position %f, %f"), m_position.pos.lat, m_position.pos.lon);
-  LOG_ARPA(wxT("$$$ spokeslenmax= %i, pix/m= %f"), best_radar->m_spoke_len_max, best_radar->m_pixels_per_meter);
   LOG_ARPA(wxT("%s: PREDICTION m_target_id=%i, pass=%i, status=%i, angle=%i, r= %i, contour=%i, speed=%f, sd_speed_kn=%f, "
                "Doppler=%i, lostcount=%i"),
            best_radar->m_name, m_target_id, pass, m_status, predicted_pol.angle, predicted_pol.r, m_contour_length, m_position.speed_kn,
@@ -496,7 +500,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
   // zooming and target movement may  cause r to be out of bounds
  
-  LOG_ARPA(wxT("$$$0id=%i, pos_angle=%i, pos_r= %i"), m_target_id, position_pol.angle, position_pol.r);
   // MEASUREMENT CYCLE
   // search for the target at the expected polar position in predicted_pol
 
@@ -509,7 +512,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
       dist1 *= 2;
     }
   }
-  LOG_ARPA(wxT("$$$1id=%i, pos_angle=%i, pos_r= %i"), m_target_id, position_pol.angle, position_pol.r);
   bool found = false;
   LOG_ARPA(wxT("%s: MEASUREMENT m_target_id=%i, pass=%i, status=%i, pred-angle=%i, pred-r= %i, contour=%i, average contour=%i, speed=%f, "
                "sd_speed_kn=%f, "
@@ -521,7 +523,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     m_target_doppler = ANY;  // in the last pass accept enything within reach
   }
   Polar measured_pol;
- LOG_ARPA(wxT("$$$2id=%i, pos_angle=%i, pos_r= %i"), m_target_id, position_pol.angle, position_pol.r);
 
 
   found = GetTarget(best_radar, predicted_pol, &measured_pol, dist1);  // main target search****************************************
@@ -530,6 +531,13 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   LOG_ARPA(wxT("%s: found= %i, id=%i, meas_angle=%i, meas_r= %i"), best_radar->m_name, found, m_target_id, measured_pol.angle,
            measured_pol.r);
   LOG_ARPA(wxT("%s: found= %i, id=%i, pos_angle=%i, pos_r= %i"), best_radar->m_name, found, m_target_id, position_pol.angle, position_pol.r);
+  int max_a = m_max_angle.angle;
+  int min_a = m_min_angle.angle;
+  int max_r = m_max_r.r;
+  int min_r = m_min_r.r;
+  if ((max_a - min_a) < 0 || (max_a - min_a) > 200 || (max_r - min_r) < 0 || (max_r - min_r) > 200) LOG_ARPA(wxT("$$$$2"));
+  LOG_ARPA(wxT("$$$0 m_max_angle=%i, m_min_angle=%i, m_max_r=%i, m_min_r=%i"), 
+    m_max_angle.angle, m_min_angle.angle, m_max_r.r, m_min_r.r);
 
   m_radar_position = best_radar->m_history[MOD_SPOKES(best_radar, measured_pol.angle)].pos;
   // update radar position from estimated spoke position to found spoke position
@@ -547,7 +555,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     PixelCounter(best_radar);
     //StateTransition(best_radar ,&measured_pol);
     
-    if (m_average_contour_length != 0 && pass <= LAST_PASS - 1 &&
+    if (m_average_contour_length != 0 && pass <= LAST_PASS - 1 &&   //// $$$ don't accept big changes in contour
         (m_contour_length < m_average_contour_length / 2 || m_contour_length > m_average_contour_length * 2)) {
       // Don't accept this hit
       // Search again in next pass
@@ -581,12 +589,11 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   }
 
   if (found) {
-    LOG_ARPA(wxT("$$$ m_position %f, %f"), m_position.pos.lat, m_position.pos.lon);
     m_lost_count = 0;
     LOG_ARPA(wxT("%s: p_own lat= %f, lon= %f, m_target_id=%i,"), best_radar->m_name, m_radar_position.lat, m_radar_position.lon, m_target_id);
     if (m_status == ACQUIRE0) {
       // as this is the first measurement, move target to measured position
-      m_position = Polar2Pos(best_radar, measured_pol, m_radar_position);  // using own ship location from the time of reception, only lat and lon
+      m_position.pos = Polar2Pos(best_radar, measured_pol, m_radar_position);  // using own ship location from the time of reception, only lat and lon
       m_position.dlat_dt = 0.;  // $$$ better calculate these
       m_position.dlon_dt = 0.;
       m_position.sd_speed_kn = 0.;
@@ -600,8 +607,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     // For the Kalman filter a local coordinate system in meters is used with radar_position as origin;
     // Set local_pos to the measured location of the target
     
-    LOG_ARPA(wxT("$$$q measured_pol.r=%i, measured_pol.angle=%i"), measured_pol.r, measured_pol.angle);
-    LOG_ARPA(wxT("$$$0 target_id=%i, x_local.dlat= %f, dlon= %f"), m_target_id, x_local.dlat_dt, x_local.dlon_dt);
     if (m_status > 1) {
       m_kalman.Update_P(); // ***********************************************************************
       m_kalman.SetMeasurement(best_radar, &measured_pol, &x_local,
@@ -609,30 +614,23 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     } // ********************************************************************************************
     measured_pol.time = best_radar->m_history[MOD_SPOKES(best_radar, measured_pol.angle)].time;
     // x_local expected position in local coordinates
-    LOG_ARPA(wxT("$$$1 target_id=%i, x_local.dlat= %f, dlon= %f"), m_target_id, x_local.dlat_dt, x_local.dlon_dt);
-    LOG_ARPA(wxT("$$$a1 m_position %f, %f, dlat= %f, dlon= %f"), m_position.pos.lat, m_position.pos.lon, m_position.dlat_dt, m_position.dlon_dt);
     m_position.time = best_radar->m_history[MOD_SPOKES(best_radar, measured_pol.angle)].time;
       // set the target time to the newly found time, this is the time the spoke was received
+    double long_correction = cos(deg2rad(m_radar_position.lat));
 
     if (m_status != ACQUIRE1) {
-      LOG_ARPA(wxT("$$$a6 m_position %f, %f, dlat= %f, dlon= %f"), m_position.pos.lat, m_position.pos.lon, m_position.dlat_dt,
-               m_position.dlon_dt);
       // if status == 1, then this was first measurement, keep position at measured position
       m_position.pos.lat = m_radar_position.lat + x_local.pos.lat / 60. / 1852.;
-      m_position.pos.lon = m_radar_position.lon + x_local.pos.lon / 60. / 1852. / cos(deg2rad(m_radar_position.lat));
+      m_position.pos.lon = m_radar_position.lon + x_local.pos.lon / 60. / 1852. / long_correction;
       m_position.dlat_dt = x_local.dlat_dt;  // meters / sec
-      m_position.dlon_dt = x_local.dlon_dt;  // meters /sec
+      m_position.dlon_dt = x_local.dlon_dt;  // meters /sec   no correction for lattidude needed, already in m/sec
       m_position.sd_speed_kn = x_local.sd_speed_m_s * 3600. / 1852.;
-    } else {
-      LOG_ARPA(wxT("$$$a2 m_position %f, %f, dlat= %f, dlon= %f"), m_position.pos.lat, m_position.pos.lon, m_position.dlat_dt,
-               m_position.dlon_dt);
-      m_position = Polar2Pos(best_radar, measured_pol, m_radar_position);  // here m_position gets updated when a target is found
+    } else {   // status == 1
+      (m_position.pos) = Polar2Pos(best_radar, measured_pol, m_radar_position);  // here m_position gets updated when a target is found
       m_position.dlat_dt = 0.;
       m_position.dlon_dt = 0.;
       m_position.speed_kn = 0;
       m_position.time = m_refresh_time;
-      LOG_ARPA(wxT("$$$a2a m_position %f, %f, dlat= %f, dlon= %f"), m_position.pos.lat, m_position.pos.lon, m_position.dlat_dt,
-               m_position.dlon_dt);
     }
     Polar previous_position_pol = position_pol;
     position_pol = Pos2Polar(best_radar, m_position, m_radar_position);  // Set polar to new position
@@ -658,38 +656,55 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     //  }
     //  m_small_fast = true;  // $$$ all targets satisfy
     //}
-    LOG_ARPA(wxT("$$$a3 m_position %f, %f, dlat= %f, dlon= %f"), m_position.pos.lat, m_position.pos.lon, m_position.dlat_dt,
-             m_position.dlon_dt);
     if (m_status >= 2 && m_status < FORCED_POSITION_STATUS && (m_status < 5 || m_position.speed_kn > 10.) /*&& m_small_fast*/) {
       GeoPosition prev_pos = previous_position.pos;
-      GeoPosition new_pos = Polar2Pos(best_radar, measured_pol, m_radar_position).pos;
+      GeoPosition new_pos = Polar2Pos(best_radar, measured_pol, m_radar_position);
       double delta_lat = new_pos.lat - prev_pos.lat;
       double delta_lon = new_pos.lon - prev_pos.lon;
-      LOG_ARPA(wxT(" now= %i, measured= %i, previous= %i"), now.GetLo(), measured_pol.time.GetLo(), previous_position.time.GetLo());
+      LOG_ARPA(wxT("Forced now= %i, measured= %i, previous= %i"), now.GetLo(), measured_pol.time.GetLo(), previous_position.time.GetLo());
       int delta_t = (measured_pol.time - previous_position.time).GetLo();
       if (delta_t > 1000) {  // delta_t < 1000; speed unreliable due to uncertainties in location
-        LOG_ARPA(wxT("$$$ FORCED  delta_lat=%f, delta_lon=%f, delta_t= %f, deltaint= %i"), delta_lat, delta_lon, (double)delta_t, delta_t);
         double d_lat_dt = (delta_lat / (double)(delta_t)) * 60. * 1852. * 1000.;  // convert degrees/milli to meters/sec
         double d_lon_dt = (delta_lon / (double)(delta_t)) * cos(deg2rad(new_pos.lat)) * 60. * 1852. * 1000.;
-        LOG_ARPA(wxT("%s, id=%i, FORCED m_status=%i, d_lat_dt=%f, d_lon_dt=%f, delta_lon_meter=%f, delta_lat_meter=%f, deltat=%u"),
-                 best_radar->m_name, m_target_id, m_status, d_lat_dt, d_lon_dt, delta_lon * 60 * 1852., delta_lat * 60 * 1852., delta_t);
-        // force new position and speed, dependent of overridefactor
+        LOG_ARPA(wxT("%s, id=%i, FORCED m_status=%i, d_lat_dt=%f, d_lon_dt=%f, delta_lon_meter=%f, delta_lat_meter=%f, deltat=%u"), best_radar->m_name, m_target_id, m_status, d_lat_dt, d_lon_dt, delta_lon * 60 * 1852., delta_lat * 60 * 1852.,
+          delta_t);
 
+        // force new position and speed, dependent of overridefactor
         double factor = .8;
         factor = pow((factor), m_status - 1);
         m_position.pos.lat = m_position.pos.lat + factor * (new_pos.lat - m_position.pos.lat);
         m_position.pos.lon = m_position.pos.lon + factor * (new_pos.lon - m_position.pos.lon);
         m_position.dlat_dt = m_position.dlat_dt + factor * (d_lat_dt - m_position.dlat_dt);  // in meters/sec
         m_position.dlon_dt = m_position.dlon_dt + factor * (d_lon_dt - m_position.dlon_dt);  // in meters/sec
-        LOG_ARPA(wxT("$$$w m_position %f, %f"), m_position.pos.lat, m_position.pos.lon);
       }
     }
     
     if (m_status >= 1) {
       double s1 = m_position.dlat_dt;                                   // m per second
       double s2 = m_position.dlon_dt;                                   // m  per second
-      m_position.speed_kn = (sqrt(s1 * s1 + s2 * s2)) * 3600. / 1852.;  // and convert to nautical miles per hour
-      m_course = rad2deg(atan2(s2, s1));
+      double speed_m_sec = sqrt(s1 * s1 + s2 * s2);
+      m_position.speed_kn = speed_m_sec * 3600. / 1852.;  // and convert to nautical miles per hour
+      if (speed_m_sec > speed * 1.5) {
+        SetStatusLost();
+        LOG_ARPA(wxT("$$$ too fast lost speed-m/sec=%f"), speed_m_sec);
+        return;
+      }
+      double course = rad2deg(atan2(s2, s1));
+      double turn = course - m_course;
+      if (turn > 180.) {
+        turn -= 360.;
+      }
+      if (turn < -180.) {
+        turn += 360.;
+      }
+      turn = abs(turn);
+      if (turn > 130. && speed_m_sec > 5. && m_status < 5 && m_course != 0.) {
+      // a real target can not turn at this speed
+        SetStatusLost();
+        LOG_ARPA(wxT("$$$ Too fast turning, speed_m_sec=%f, turn=%f"), speed_m_sec, turn);
+        return;
+      }
+      m_course = course;
       if (m_course < -0.001) m_course += 360.;
       m_previous_contour_length = m_contour_length;
       // send target data to OCPN and other radar
@@ -719,8 +734,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
       }
     }
     m_refreshed = FOUND;
-    LOG_ARPA(wxT("$$$a4 m_position %f, %f, dlat= %f, dlon= %f"), m_position.pos.lat, m_position.pos.lon, m_position.dlat_dt,
-             m_position.dlon_dt);
     return;
   }
 
@@ -740,6 +753,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
       // small and fast targets MUST be found in the third sweep, and on a small distance, that is in pass 1.
       LOG_ARPA(wxT(" %s smallandfast set lost id=%i"), best_radar->m_name, m_target_id);
       SetStatusLost();
+      LOG_ARPA(wxT("%s: Lost, m_target_id=%i"), best_radar->m_name, m_target_id);
       m_refreshed = OUT_OF_SCOPE;
       m_ri = 0;
       return;
@@ -749,8 +763,8 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     if ((m_status <= 3 && pass == LAST_PASS) || m_status == 0) {
       /* LOG_ARPA(wxT("%s: low status deleted m_target_id=%i, angle=%i, r= %i, pass=%i, lost_count=%i"), m_ri->m_name,
          m_target_id, pol.angle, pol.r, pass, m_lost_count);*/
-      LOG_ARPA(wxT("$$$1 target lost id=%i"), m_target_id);
       SetStatusLost();
+      LOG_ARPA(wxT("%s: Lost, m_target_id=%i"), best_radar->m_name, m_target_id);
       m_refreshed = OUT_OF_SCOPE;
       return;
     }
@@ -760,8 +774,8 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
     // delete if not found too often
     if (m_lost_count > MAX_LOST_COUNT) {
-      LOG_ARPA(wxT("$$$1 target lost id=%i"), m_target_id);
       SetStatusLost();
+      LOG_ARPA(wxT("%s: Lost, m_target_id=%i"), best_radar->m_name, m_target_id);
       m_refreshed = OUT_OF_SCOPE;
       return;
     }
@@ -897,15 +911,11 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   // General target refresh
   bool ArpaTarget::GetTarget(RadarInfo* ri, Polar predicted_pol, Polar * measured_pol, int dist1) {
     Polar pol = predicted_pol;
+    *measured_pol = pol;   // in case not found measured pol = predicted-pol
     bool contour_found = false;
     int dist = dist1;
-    int backup_angle = pol.angle;
-    int backup_r = pol.r;
     int backup_contour_length = m_contour_length;
-    LOG_ARPA(wxT(" GetTarget m_target_id=%i, m_status= %i, dist= %i, angle= %i, r= %i, lostcount=%i"), m_target_id, m_status, dist, pol.angle, pol.r, m_lost_count); 
-    // if (m_status == ACQUIRE0 || m_status == ACQUIRE1) {
-    //   dist *= 2;    //  TODO this is no good??
-    // }
+    LOG_ARPA(wxT(" GetTarget m_target_id=%i, m_status= %i, dist= %i, angle= %i, r= %i, lostcount=%i"), m_target_id, m_status, dist, pol.angle, pol.r, m_lost_count);
     if (dist > pol.r - 5) {
       dist = pol.r - 5;  // don't search close to origin
     }
@@ -915,23 +925,18 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     if (Pix(ri, a, r)) {
       contour_found = m_arpa->FindContourFromInside(ri, &pol, ANY);
     } else {
-      LOG_ARPA(wxT("$$$ find nearest"));
+      LOG_ARPA(wxT("$$$q not inside a=%i, r=%i"), a, r);
       contour_found = FindNearestContour(ri, &pol, dist);
     }
     if (!contour_found) {
-      pol.angle = backup_angle;
-      pol.r = backup_r;
       m_contour_length = backup_contour_length;
-      LOG_ARPA(wxT("contour not found"));
-      return NULL;
+      LOG_ARPA(wxT("contour not found, pol.angle=%i, pol.r=%i"), pol.angle, pol.r);
+      return false;
     }
     int cont = GetContour(ri, &pol);
     if (cont != 0) {
       // LOG_ARPA(wxT(" contour not found"));
       LOG_ARPA(wxT("%s: ARPA contour error %d at %d, %d"), ri->m_name, cont, a, r);
-      // reset pol in case of error
-      pol.angle = backup_angle;
-      pol.r = backup_r;
       m_contour_length = backup_contour_length;
       return false;
     }
@@ -941,9 +946,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
   void ArpaTarget::PassAIVDMtoOCPN() {
     wxCriticalSectionLocker lock(m_protect_target_data);
-    LOG_ARPA(wxT("$$$ aivdm to O id=%i"), m_target_id);
     if (!m_pi->m_settings.AIVDMtoO) return;
-    LOG_ARPA(wxT("$$$ aivdm to O id=%i"), m_target_id);
     wxString s_TargID, s_Bear_Unit, s_Course_Unit;
     wxString s_speed, s_course, s_Dist_Unit, s_status;
     wxString s_target_name;
@@ -956,7 +959,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     double target_lat = m_position.pos.lat;
     double target_lon = m_position.pos.lon;
     wxString result = EncodeAIVDM(mmsi, m_position.speed_kn, m_position.pos.lon, m_position.pos.lat, m_course);
-    LOG_ARPA(wxT("$$$ aivdm to O push buffer id=%i"), m_target_id);
     PushNMEABuffer(result);
   }
 
@@ -1103,7 +1105,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   }
 
   void ArpaTarget::SetStatusLost() {
-    LOG_ARPA(wxT("$$$0 target lost id=%i"), m_target_id);
     m_contour_length = 0;
     m_previous_contour_length = 0;
     m_lost_count = 0;
@@ -1124,7 +1125,14 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   void ArpaTarget::ResetPixels(RadarInfo* ri) {
     // resets the pixels of the current blob (plus DISTANCE_BETWEEN_TARGETS) so that blob will not be found again in the same sweep
     // We not only reset the blob but all pixels in a radial "square" covering the blob
-
+    int max_a = m_max_angle.angle;
+    int min_a = m_min_angle.angle;
+    int max_r = m_max_r.r;
+    int min_r = m_min_r.r;
+    if (min_a <= 1424 && 1421 <= max_a  && min_r <= 934 && 925 <= max_r)
+    LOG_ARPA(wxT("$$$3 m_max_angle=%i, m_min_angle=%i, m_max_r=%i, m_min_r=%i"), m_max_angle.angle, m_min_angle.angle, m_max_r.r, m_min_r.r);
+    if (m_min_angle.angle > m_max_angle.angle)
+      wxLogMessage(wxT("$$$$$ m_min_angle.angle=%i, m_max_angle.angle=%i"), m_min_angle.angle, m_max_angle.angle);
     for (int r = wxMax(m_min_r.r - DISTANCE_BETWEEN_TARGETS, 0);
          r <= wxMin(m_max_r.r + DISTANCE_BETWEEN_TARGETS, (int)ri->m_spoke_len_max - 1); r++) {
       for (int a = m_min_angle.angle - DISTANCE_BETWEEN_TARGETS; a <= m_max_angle.angle + DISTANCE_BETWEEN_TARGETS; a++) {
@@ -1133,6 +1141,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     }
     double distance_to_radar = m_polar_pos.r / ri->m_pixels_per_meter;
     // For larger targets clear the "shadow" of the target until 2 * r
+    // $$$ shadows disabled
     if (false && m_contour_length > 20 && distance_to_radar < TARGET_DISTANCE_FOR_BLANKING_SHADOW) {  // $$$ remove false
       LOG_ARPA(wxT("%s: Shadow cleared for target id=%i, m_min_angle.angle=%i, m_max_angle.angle=%i, m_max_r.r=%i "), ri->m_name,
                m_target_id, m_min_angle.angle, m_max_angle.angle, m_max_r.r, distance_to_radar);
@@ -1156,7 +1165,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
   Arpa::~Arpa() { m_targets.clear(); }
 
-  bool Arpa::MultiPix(RadarInfo * ri, int ang, int rad, Doppler doppler) {
+  bool Arpa::MultiPix(RadarInfo* ri, int ang, int rad, Doppler doppler) {
     // checks the blob has a contour of at least length pixels
     // pol must start on the contour of the blob
     // false if not
@@ -1265,7 +1274,6 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
 
 void Arpa::AcquireNewMARPATarget(RadarInfo* ri, ExtendedPosition target_pos) { 
-  LOG_ARPA(wxT("$$$AcquireNewMARPATarget"));
   AcquireOrDeleteMarpaTarget(target_pos, ACQUIRE0); }
 
 void Arpa::DeleteTarget(const GeoPosition& pos) {
@@ -1355,7 +1363,6 @@ void Arpa::DrawArpaTargetsOverlay(double scale, double arpa_rotate) {
     if (m_pi->m_radar[1] != NULL && m_pi->m_radar[1]->m_state.GetValue() == RADAR_TRANSMIT) {
       radar = m_pi->m_radar[1];
     } else {
-      LOG_INFO(wxT("$$$ errror no transmitting radar"));
       return;
     }
   }   
@@ -1446,8 +1453,8 @@ void Arpa::DrawArpaTargetsPanel(RadarInfo* ri, double scale, double arpa_rotate)
   }
 }
 
+ // remove targets with status LOST and set remaining NOT_FOUND
 void Arpa::CleanUpLostTargets() {
-  // remove targets with status LOST
   for (auto target = m_targets.begin(); target != m_targets.end();) {
     if ((*target)->m_status == LOST) {
       target = m_targets.erase(target);
@@ -1471,13 +1478,15 @@ void Arpa::RefreshAllArpaTargets() {
   double speed = MAX_DETECTION_SPEED / 2.; // m/sec
   
   LOG_ARPA(wxT("Search speed =%f"), speed);
+  // First refresh the moving targets
   for (auto target = m_targets.begin(); target != m_targets.end(); ++target) {
     if (((*target)->m_position.speed_kn >= 2.5 && (*target)->m_status >= STATUS_TO_OCPN )) {
       (*target)->RefreshTarget(speed / 4, 0);  // was 5
     }
   }
 
-  // pass 1 of target refresh
+  // Pass 1 of target refresh
+  // Secondly refresh all targets with a slightly larger margin
   for (auto target = m_targets.begin(); target != m_targets.end(); ++target) {
     (*target)->RefreshTarget(speed / 3, 1);
   }
@@ -1504,9 +1513,8 @@ bool Arpa::AcquireNewARPATarget(RadarInfo* ri, Polar pol, int status, Doppler do
   // target status status, normally 0, if dummy target to delete a target -2
   // constructs Kalman filter
   ExtendedPosition own_pos;
-  ExtendedPosition target_pos;
   Doppler doppl = doppler;
-  LOG_ARPA(wxT("Enter AcquireNewARPATarget, pol= %i, %i, status= %i"), pol.r, pol.angle, status);
+  LOG_ARPA(wxT("Enter AcquireNewARPATarget, pol r= %i, angle=%i, status= %i"), pol.r, pol.angle, status);
   if (!ri->GetRadarPosition(&own_pos.pos)) {
     return false;
   }
@@ -1518,9 +1526,9 @@ bool Arpa::AcquireNewARPATarget(RadarInfo* ri, Polar pol, int status, Doppler do
   #else
   std::unique_ptr<ArpaTarget> target = make_unique<ArpaTarget>(m_pi, m_pi->m_arpa, 0);
   #endif
-  target_pos = target->Polar2Pos(ri, pol, own_pos.pos);
   target->m_target_doppler = doppl;
-  target->m_position = target_pos;  // Expected position
+  target->m_position.pos = target->Polar2Pos(ri, pol, own_pos.pos);
+  ;  // Expected position
   target->m_position.time = wxGetUTCTimeMillis();
   target->m_position.dlat_dt = 0.;
   target->m_position.dlon_dt = 0.;

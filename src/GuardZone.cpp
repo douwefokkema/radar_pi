@@ -159,7 +159,6 @@ void GuardZone::SearchTargets() {
   
   size_t range_start = m_inner_range * m_ri->m_pixels_per_meter;  // Convert from meters to 0..1024
   size_t range_end = m_outer_range * m_ri->m_pixels_per_meter;    // Convert from meters to 0..1024 (for Navico)
-  LOG_ARPA(wxT("$$$ m_inner_range= %i, range_start= %i, m_outer_range= %i, range_end= %i"), m_inner_range, range_start, m_outer_range, range_end);
     // find other radar and check if range_start overlaps with smaller range radar and need to be increased
   if (m_pi->m_settings.radar_count == 2 && m_pi->m_radar[0] && m_pi->m_radar[1]) {
     RadarInfo* other_radar;
@@ -176,7 +175,6 @@ void GuardZone::SearchTargets() {
         size_t start = (int)(m_ri->m_spoke_len_max * m_ri->m_pixels_per_meter / other_radar->m_pixels_per_meter);
         if (start > range_start) {
           range_start = start;
-          LOG_ARPA(wxT("$$$ %s, guard range_start= %i"), m_ri->m_name, range_start);
         }
       }
     }
@@ -213,7 +211,6 @@ void GuardZone::SearchTargets() {
       range_end = outer_limit;
     }
     if (range_end < range_start) return;
-    LOG_ARPA(wxT("$$$ start_bearing= %i, end_bearing= %i, m_last_spoke= %i, range_start=%i, range_end= %i"), start_bearing, end_bearing, m_ri->m_last_received_spoke, range_start, range_end);
     // loop with +2 increments as target must be larger than 2 pixels in width
     for (int angleIter = start_bearing; angleIter < end_bearing; angleIter += 2) {
       
