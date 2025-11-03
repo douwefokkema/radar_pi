@@ -1156,7 +1156,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     double distance_to_radar = m_polar_pos.r / ri->m_pixels_per_meter;
     // For larger targets clear the "shadow" of the target until 2 * r
     // $$$ shadows disabled
-    if (false && m_contour_length > 20 && distance_to_radar < TARGET_DISTANCE_FOR_BLANKING_SHADOW) {  // $$$ remove false
+    if (m_contour_length > 20 && distance_to_radar < TARGET_DISTANCE_FOR_BLANKING_SHADOW) {  // $$$ remove false
       LOG_ARPA(wxT("%s: Shadow cleared for target id=%i, m_min_angle.angle=%i, m_max_angle.angle=%i, m_max_r.r=%i "), ri->m_name,
                m_target_id, m_min_angle.angle, m_max_angle.angle, m_max_r.r, distance_to_radar);
       int max = m_max_angle.angle;
