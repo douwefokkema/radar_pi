@@ -139,7 +139,7 @@ void GuardZone::SearchTargets() {
   if (!m_arpa_on) {
     return;
   }
-  if ( !m_ri->GetRadarPosition(&own_pos.pos)     // No position // new: $$$ radar will also track targets in background
+  if ( !m_ri->GetRadarPosition(&own_pos.pos)     // No position // radar will also track targets in background (not shown)
       || m_pi->GetHeadingSource() == HEADING_NONE  // No heading
       || (m_pi->GetHeadingSource() == HEADING_FIX_HDM && m_pi->m_var_source == VARIATION_SOURCE_NONE)) {
     LOG_ARPA(wxT(" returned1"));
@@ -206,10 +206,13 @@ void GuardZone::SearchTargets() {
   }
   if (range_start < m_ri->m_spoke_len_max) {
     size_t outer_limit = m_ri->m_spoke_len_max;
-    outer_limit = (size_t)outer_limit * 0.93;
+    outer_limit = (size_t)outer_limit * 0.99;
     if (range_end > outer_limit) {
       range_end = outer_limit;
     }
+    LOG_ARPA(wxT("target search start_bearing=%i, end_bearing=%i, range_start=%i, range_end=%i "), 
+      start_bearing, end_bearing,
+             range_start, range_end);
     if (range_end < range_start) return;
     // loop with +2 increments as target must be larger than 2 pixels in width
     for (int angleIter = start_bearing; angleIter < end_bearing; angleIter += 2) {
@@ -232,7 +235,7 @@ void GuardZone::SearchTargets() {
             Polar pol;
             pol.angle = angle;
             pol.r = rrr;
-           // LOG_ARPA(wxT("Found blob angle=%i, r=%i, doppler=%i"), angle, rrr, doppler);
+            LOG_ARPA(wxT("Found blob angle=%i, r=%i, doppler=%i, radar= %s"), angle, rrr, doppler, m_ri->m_name);
             int target_i = m_pi->m_arpa->AcquireNewARPATarget(m_ri, pol, 0, doppler);
             if (target_i == -1) break;
            // LOG_ARPA(wxT("Found blob  rrr=%i"), rrr);

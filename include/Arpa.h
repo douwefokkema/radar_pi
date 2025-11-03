@@ -109,6 +109,7 @@ public:
     ArpaTarget(radar_pi* pi, Arpa* arpa, int uid);
     ~ArpaTarget();
 
+    void CheckTiming();
     int GetContour(RadarInfo* ri, Polar* p);
     bool FindNearestContour(RadarInfo* ri, Polar* pol, int dist);
     bool GetTarget(RadarInfo* ri, Polar expected_pol, Polar* target_pol, int dist);
