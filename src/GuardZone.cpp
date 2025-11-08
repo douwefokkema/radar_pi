@@ -172,7 +172,8 @@ void GuardZone::SearchTargets() {
       // both overlays on
       if (m_ri->m_pixels_per_meter < other_radar->m_pixels_per_meter) {
         // this range is largest
-        size_t start = (int)(m_ri->m_spoke_len_max * m_ri->m_pixels_per_meter / other_radar->m_pixels_per_meter);
+        size_t start = (int)(m_ri->m_spoke_len_max * m_ri->m_pixels_per_meter / other_radar->m_pixels_per_meter * .99);
+        // .99 margin for target size
         if (start > range_start) {
           range_start = start;
         }
@@ -223,10 +224,21 @@ void GuardZone::SearchTargets() {
       // time2 must be timed later than the pass 2 in refresh, otherwise target may be found multiple times
       wxLongLong time2 = m_ri->m_history[MOD_SPOKES(m_ri, angle + 3 * SCAN_MARGIN)].time;
 
+
+
+
       // check if target has been refreshed since last time   // check this
       // and if the beam has passed the target location with SCAN_MARGIN spokes
       /*if ((time1 > (m_arpa_update_time[angle] + SCAN_MARGIN2) &&
-           time2 >= time1))*/ {  // the beam sould have passed our "angle" AND a
+           time2 >= time1)) */
+      
+        int diff = m_ri->m_last_received_spoke - angle;
+      if (diff > (int)m_ri->m_spokes / 2) diff -= (int)m_ri->m_spokes;
+      if (diff < -(int)m_ri->m_spokes / 2) diff += m_ri->m_spokes;
+      if (diff > 50)
+
+      
+      {  // the beam should have passed our "angle" AND a
                                // point SCANMARGIN further set new refresh time
        // m_arpa_update_time[angle] = time1;
         for (int rrr = (int)range_start; rrr < (int)range_end; rrr++) {

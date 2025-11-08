@@ -72,6 +72,7 @@ ArpaTarget::ArpaTarget(radar_pi* pi, Arpa* arpa, int uid) : m_kalman(KalmanFilte
   m_target_doppler = ANY;
   m_refreshed = NOT_FOUND;
   m_target_id = uid;
+  m_polar_pos.r = 0;
   if (m_target_id == 0) m_target_id = m_pi->MakeNewTargetId();  // $$$ remove, only for test
   LOG_ARPA(wxT(" number of targets=%i, new target id=%i"), m_pi->m_arpa->GetTargetCount(), m_target_id);
 }
@@ -105,8 +106,8 @@ Polar ArpaTarget::Pos2Polar(RadarInfo* ri, ExtendedPosition p, GeoPosition posit
   double dif_lat = p.pos.lat;
   dif_lat -= position.lat;
   double dif_lon = (p.pos.lon - position.lon) * cos(deg2rad(position.lat));
-  pol.r = (int)(sqrt(dif_lat * dif_lat + dif_lon * dif_lon) * 60. * 1852. * ri->m_pixels_per_meter + 1);
-  pol.angle = (int)((atan2(dif_lon, dif_lat)) * (double)ri->m_spokes / (2. * PI) + 1);  // + 1 to avoid rounding errors
+  pol.r = std::lround(sqrt(dif_lat * dif_lat + dif_lon * dif_lon) * 60. * 1852. * ri->m_pixels_per_meter );
+  pol.angle = std::lround((atan2(dif_lon, dif_lat)) * (double)ri->m_spokes / (2. * PI));
   if (pol.angle < 0) pol.angle += ri->m_spokes;
   while (pol.angle >= (int) ri->m_spokes){
     pol.angle -= ri->m_spokes;
@@ -391,8 +392,8 @@ void ArpaTarget::CheckTiming() {
   if (angle_dist > (int) m_ri->m_spokes / 2) angle_dist -= (int) m_ri->m_spokes;
   if (angle_dist < - (int) m_ri->m_spokes / 2) angle_dist += m_ri->m_spokes;
   LOG_ARPA(wxT(" %s, id=%i, xangle=%i, r= %i, last_spoke=%i, angle_dist=%i "), m_ri->m_name, m_target_id, pol.angle, pol.r, m_ri->m_last_received_spoke, angle_dist);
-  // 50 is a margin on the rotation period
-  if (((now > m_refresh_time + rotation_period * (m_lost_count + 1)) && angle_dist > 50) || m_status == 0) {
+  // 50 is a margin on the rotation period 
+  if (((now > m_refresh_time + rotation_period * (m_lost_count + 1)) || m_status == 0) && angle_dist > 50) {
     return;  // timing is OK to refresh target
   } else {
     // the next image of the target is not yet there
@@ -777,7 +778,10 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     if ((m_status <= 3 && pass == LAST_PASS) || m_status == 0) {
        /*LOG_ARPA(wxT("%s: low status deleted m_target_id=%i, angle=%i, r= %i, pass=%i, lost_count=%i"), m_ri->m_name,
          m_target_id, pol.angle, pol.r, pass, m_lost_count);*/
+      if (m_status == 0 && m_contour_length < 500 && position_pol.r < 950 && m_ri == m_pi->m_radar[1] && m_min_r.r > 20) 
+        LOG_ARPA(wxT("$$$ not found status == 0"));
       SetStatusLost();
+      
       LOG_ARPA(wxT("%s: Lost, m_target_id=%i"), m_ri->m_name, m_target_id);
       m_refreshed = OUT_OF_SCOPE;
       return;
@@ -891,7 +895,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
 
   bool ArpaTarget::FindNearestContour(RadarInfo* ri, Polar * pol, int dist) {
     // make a search pattern along a square
-    // returns the position of the nearest blob found in pol
+    // returns the position of a point on contour of the nearest blob found in pol
     // dist is search radius (1 more or less) in radial pixels
     int a = pol->angle;
     int r = pol->r;
@@ -1134,7 +1138,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   }
 
 #define SHADOW_MARGIN 5
-#define TARGET_DISTANCE_FOR_BLANKING_SHADOW 6000.  // meters
+#define TARGET_DISTANCE_FOR_BLANKING_SHADOW 4000.  // meters. For targets closer shadow will be suppressed
 
   void ArpaTarget::ResetPixels(RadarInfo* ri) {
     // resets the pixels of the current blob (plus DISTANCE_BETWEEN_TARGETS) so that blob will not be found again in the same sweep
@@ -1155,10 +1159,9 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     }
     double distance_to_radar = m_polar_pos.r / ri->m_pixels_per_meter;
     // For larger targets clear the "shadow" of the target until 2 * r
-    // $$$ shadows disabled
-    if (m_contour_length > 20 && distance_to_radar < TARGET_DISTANCE_FOR_BLANKING_SHADOW) {  // $$$ remove false
-      LOG_ARPA(wxT("%s: Shadow cleared for target id=%i, m_min_angle.angle=%i, m_max_angle.angle=%i, m_max_r.r=%i "), ri->m_name,
-               m_target_id, m_min_angle.angle, m_max_angle.angle, m_max_r.r, distance_to_radar);
+    if (m_contour_length > 80 && distance_to_radar < TARGET_DISTANCE_FOR_BLANKING_SHADOW) {  // $$$ remove false to enable shadow
+      LOG_ARPA(wxT("%s: Shadow cleared for target id=%i, m_min_angle.angle=%i, m_max_angle.angle=%i, m_max_r.r=%i "), 
+        ri->m_name, m_target_id, m_min_angle.angle, m_max_angle.angle, m_max_r.r, distance_to_radar);
       int max = m_max_angle.angle;
       if (m_min_angle.angle - SHADOW_MARGIN > max + SHADOW_MARGIN) {
         max += ri->m_spokes;
@@ -1180,8 +1183,8 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
   Arpa::~Arpa() { m_targets.clear(); }
 
   bool Arpa::MultiPix(RadarInfo* ri, int ang, int rad, Doppler doppler) {
-    // checks the blob has a contour of at least length pixels
-    // pol must start on the contour of the blob
+    // checks the blob has a contour of at least m_min_contour_length pixels
+    // ang and rad must start on the contour of the blob
     // false if not
     // if false clears out pixels of the blob in hist
     //    wxCriticalSectionLocker lock(ArpaTarget::m_ri->m_exclusive);  // $$$ ??
@@ -1191,8 +1194,10 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     start.r = rad;
 
     if (!Pix(ri, start.angle, start.r, doppler)) {
+      //LOG_ARPA(wxT("$$$ multipix not on contour ang=%i, rad=%i"), ang, rad);
       return false;
     }
+    //LOG_ARPA(wxT("$$$ Multipix on contour ang=%i, rad=%i"), ang, rad);
     Polar current = start;  // the 4 possible translations to move from a point on the contour to the next
     Polar max_angle;
     Polar min_angle;
@@ -1215,7 +1220,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
     max_r = current;
     max_angle = current;
     min_r = current;
-    min_angle = current;  // check if p inside blob
+    min_angle = current;
     if (start.r >= (int)ri->m_spoke_len_max) {
       return false;  //  r too large
     }
@@ -1231,6 +1236,7 @@ void ArpaTarget::RefreshTarget(double speed, int pass) {
       if (succes) break;
     }
     if (!succes) {
+      LOG_ARPA(wxT("$$$"));
       return false;
     }
     index += 1;  // determines starting direction
@@ -1490,8 +1496,8 @@ void Arpa::RefreshAllArpaTargets() {
 
   // pass 0 of target refresh  Only search for moving targets faster than 2 knots (? $$$)
   
-  #define MAX_DETECTION_SPEED 40. // in knots
-  double speed = MAX_DETECTION_SPEED / 2.; // m/sec
+  #define MAX_DETECTION_SPEED 20. // in meters/second
+  double speed = MAX_DETECTION_SPEED;
   
   LOG_ARPA(wxT("Search speed =%f"), speed);
   // First refresh the moving targets
@@ -1542,9 +1548,10 @@ bool Arpa::AcquireNewARPATarget(RadarInfo* ri, Polar pol, int status, Doppler do
   #else
   std::unique_ptr<ArpaTarget> target = make_unique<ArpaTarget>(m_pi, m_pi->m_arpa, 0);
   #endif
+  target->m_ri = ri;
+  target->m_polar_pos = pol;
   target->m_target_doppler = doppl;
   target->m_position.pos = target->Polar2Pos(ri, pol, own_pos.pos);
-  ;  // Expected position
   target->m_position.time = wxGetUTCTimeMillis();
   target->m_position.dlat_dt = 0.;
   target->m_position.dlon_dt = 0.;
@@ -1555,10 +1562,9 @@ bool Arpa::AcquireNewARPATarget(RadarInfo* ri, Polar pol, int status, Doppler do
   target->m_min_angle.angle = 0;
   target->m_max_r.r = 0;
   target->m_min_r.r = 0;
-  target->m_target_doppler = doppl;
   target->m_refreshed = NOT_FOUND;
   target->m_automatic = true;
-  target->RefreshTarget(20., 1);
+  target->RefreshTarget(MAX_DETECTION_SPEED, 1);  // speed, pass
   m_targets.push_back(std::move(target));
   return true;
 }
